@@ -17,6 +17,10 @@ jobs:
           git clone https://github.com/samakshkambxj/patches p
           git -C p checkout 5361e665b0681babaafed680782d175a893f0219
           git -C ap apply "$PWD"/p/packages__apps__Aperture/*.patch
+          git clone https://github.com/Nothing-2A/android_device_nothing_Aerodactyl dt
+          git -C dt checkout 80839712021d2d81c55af8846816e03048ec6fdd
+          mkdir -p ap/app/src/debug/res/values
+          cp dt/overlay-lineage/LineageApertureResTarget/res/values/config.xml ap/app/src/debug/res/values/config.xml
       - name: Build
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
@@ -26,3 +30,6 @@ jobs:
         with:
           name: aperture-60fps
           path: ap/app/build/outputs/apk/debug/*.apk
+
+
+
