@@ -21,6 +21,7 @@ jobs:
           git -C dt checkout 80839712021d2d81c55af8846816e03048ec6fdd
           mkdir -p ap/app/src/debug/res/values
           cp dt/overlay-lineage/LineageApertureResTarget/res/values/config.xml ap/app/src/debug/res/values/config.xml
+          sed -i '/<item>uhd<\/item> <item>-60<\/item>/d' ap/app/src/debug/res/values/config.xml
       - name: Build
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
@@ -28,8 +29,5 @@ jobs:
           ./gradlew :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: aperture-60fps
+          name: aperture-4k@60fps
           path: ap/app/build/outputs/apk/debug/*.apk
-
-
-
