@@ -16,7 +16,7 @@ jobs:
           git -C ap checkout 767ab91bf6cb1f77928752f24994a6deede6467e
           git clone https://github.com/samakshkambxj/patches p
           git -C p checkout 5361e665b0681babaafed680782d175a893f0219
-          git -C ap apply ../p/packages__apps__Aperture/*.patch
+          git -C ap apply "$PWD"/p/packages__apps__Aperture/*.patch
       - name: Build
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
