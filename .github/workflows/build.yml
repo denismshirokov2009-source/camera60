@@ -1,0 +1,28 @@
+name: Aperture 60fps
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Sources and patches
+        run: |
+          git clone https://github.com/LineageOS/android_packages_apps_Aperture ap
+          git -C ap checkout 767ab91bf6cb1f77928752f24994a6deede6467e
+          git clone https://github.com/samakshkambxj/patches p
+          git -C p checkout 5361e665b0681babaafed680782d175a893f0219
+          git -C ap apply ../p/packages__apps__Aperture/*.patch
+      - name: Build
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          cd ap
+          ./gradlew :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aperture-60fps
+          path: ap/app/build/outputs/apk/debug/*.apk
