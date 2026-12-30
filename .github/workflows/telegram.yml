@@ -53,22 +53,25 @@ jobs:
           open(B, 'w', encoding='utf-8').write(s)
 
           C = J + 'utils/recorder/round/RoundVideoCameraController.java'
-          sub(C, '        final int targetFps = requestedFrameRate.getValue();\n', '''        if (Build.VERSION.SDK_INT >= 29) {
-                      ArrayList<Size> wide = new ArrayList<>();
-                      for (Size size : sizes) {
-                          if (size.getWidth() * 9 == size.getHeight() * 16) wide.add(size);
-                      }
-                      OutputPair pair = regularPair;
-                      try {
-                          pair = chooseOutputPair(wide.toArray(new Size[0]),
-                                  sensorAspectRatio(cameraCharacteristics),
-                                  outputResolution, requestedCameraResolution);
-                      } catch (RuntimeException ignore) {
-                      }
-                      return new FrameRatePlan(RoundVideoSession.FrameRate.FPS_60,
-                              new Range<>(60, 60), pair);
-                  }
-                  final int targetFps = requestedFrameRate.getValue();
+          sub(C, '        final int targetFps = requestedFrameRate.getValue();\n', '''        final int targetFps = requestedFrameRate.getValue();
+          if (Build.VERSION.SDK_INT >= 29 && targetFps >= 60) {
+              Size[] fastSizes = filterSizesForFrameRate(map, sizes, targetFps);
+              if (fastSizes.length == 0) fastSizes = sizes;
+              try {
+                  OutputPair pair = chooseOutputPair(fastSizes,
+                          sensorAspectRatio(cameraCharacteristics),
+                          outputResolution, requestedCameraResolution);
+                  diagnostics.log("fps selection: id=" + id
+                          + ", requested=" + targetFps
+                          + ", mode=MTK_HFPS_FORCED, range=60-60");
+                  return new FrameRatePlan(RoundVideoSession.FrameRate.FPS_60,
+                          new Range<>(60, 60), pair);
+              } catch (RuntimeException e) {
+                  diagnostics.log("fps selection: id=" + id
+                          + ", MTK_HFPS_FORCED rejected: no compatible output pair"
+                          + ", sizes=" + Arrays.toString(fastSizes));
+              }
+          }
           ''')
           sub(C, '            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selection.fpsRange);\n',
               '''            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selection.fpsRange);
