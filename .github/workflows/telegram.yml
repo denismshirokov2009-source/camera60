@@ -1,0 +1,134 @@
+name: Telegram 60fps
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+    steps:
+      - name: Check keys
+        run: |
+          [[ "$TG_API_ID" =~ ^[0-9]+$ ]] || { echo "::error::TG_API_ID is missing or is not a number"; exit 1; }
+          [[ "$TG_API_HASH" =~ ^[0-9a-f]{32}$ ]] || { echo "::error::TG_API_HASH must be 32 characters (0-9, a-f)"; exit 1; }
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android tools
+        run: |
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --licenses >/dev/null || true
+          "$SM" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
+      - name: Sources
+        run: |
+          git init -q tg
+          cd tg
+          git remote add origin https://github.com/DrKLO/Telegram.git
+          git fetch -q --depth 1 origin 4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1 --jobs 4
+      - name: Patch
+        run: |
+          cd tg
+          cat > ../patch.py <<'PY'
+          import os, re
+
+          def sub(path, old, new, count=1):
+              s = open(path, encoding='utf-8').read()
+              assert s.count(old) == count, (path, old, s.count(old))
+              open(path, 'w', encoding='utf-8').write(s.replace(old, new))
+
+          J = 'TMessagesProj/src/main/java/org/telegram/'
+          B = J + 'messenger/BuildVars.java'
+          s = open(B, encoding='utf-8').read()
+          s, a = re.subn(r'(int APP_ID = )\d+;', lambda m: m[1] + os.environ['TG_API_ID'] + ';', s)
+          s, h = re.subn(r'(String APP_HASH = ")[0-9a-f]+(";)', lambda m: m[1] + os.environ['TG_API_HASH'] + m[2], s)
+          assert a == 1 and h == 1
+          open(B, 'w', encoding='utf-8').write(s)
+
+          C = J + 'utils/recorder/round/RoundVideoCameraController.java'
+          sub(C, '        final int targetFps = requestedFrameRate.getValue();\n', '''        if (Build.VERSION.SDK_INT >= 29) {
+                      ArrayList<Size> wide = new ArrayList<>();
+                      for (Size size : sizes) {
+                          if (size.getWidth() * 9 == size.getHeight() * 16) wide.add(size);
+                      }
+                      OutputPair pair = regularPair;
+                      try {
+                          pair = chooseOutputPair(wide.toArray(new Size[0]),
+                                  sensorAspectRatio(cameraCharacteristics),
+                                  outputResolution, requestedCameraResolution);
+                      } catch (RuntimeException ignore) {
+                      }
+                      return new FrameRatePlan(RoundVideoSession.FrameRate.FPS_60,
+                              new Range<>(60, 60), pair);
+                  }
+                  final int targetFps = requestedFrameRate.getValue();
+          ''')
+          sub(C, '            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selection.fpsRange);\n',
+              '''            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selection.fpsRange);
+                      if (Build.VERSION.SDK_INT >= 29 && selection.fpsRange.getLower() == 60) {
+                          builder.set(new CaptureRequest.Key<>(
+                                  "com.mediatek.streamingfeature.hfpsMode", int.class), 1);
+                      }
+          ''')
+
+          sub(J + 'utils/settings/SharedSettings.java',
+              '"round_video_frame_rate", RoundVideoSession.FrameRate.FPS_30)',
+              '"round_video_frame_rate", RoundVideoSession.FrameRate.FPS_60)')
+
+          G = 'TMessagesProj/build.gradle'
+          sub(G, "        multiDexEnabled true\n\n        externalNativeBuild {\n",
+              "        multiDexEnabled true\n\n        ndk { abiFilters 'arm64-v8a' }\n\n        externalNativeBuild {\n")
+          sub(G, "arguments '-DANDROID_STL=c++_static', ", "arguments '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DANDROID_STL=c++_static', ")
+          sub('TMessagesProj_App/build.gradle', 'abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"', 'abiFilters "arm64-v8a"', 2)
+
+          # Ultrawide: use logical camera 4 at the back, pinch in = 0.6x, pinch out = 1x
+          S = J + 'utils/recorder/round/RoundVideoSession.java'
+          s = open(S, encoding='utf-8').read()
+          s, n = re.subn(r'(public (?:final )?class RoundVideoSession[^{]*\{\n)', r'\1    public static volatile boolean ultraWide;\n', s)
+          assert n == 1
+          open(S, 'w', encoding='utf-8').write(s)
+
+          sub(C, '        return facing == RoundVideoSession.CameraFacing.BACK\n                && hasFlashUnit(candidate.characteristics)',
+              '''        if (facing == RoundVideoSession.CameraFacing.BACK) {
+                      if ("4".equals(current.id)) return false;
+                      if ("4".equals(candidate.id)) return true;
+                  }
+                  return facing == RoundVideoSession.CameraFacing.BACK
+                          && hasFlashUnit(candidate.characteristics)''')
+          sub(C, 'builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, clamp(ratio, range.getLower(), range.getUpper()));',
+              '''if (RoundVideoSession.ultraWide && range.getLower() < 1f) ratio = range.getLower();
+                          builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, clamp(ratio, range.getLower(), range.getUpper()));''')
+
+          V = J + 'ui/Components/InstantCameraView2.java'
+          sub(V, '            session.setZoom(zoomProgress);\n            return true;\n',
+              '''            if (scale < 0.8f) RoundVideoSession.ultraWide = true;
+                      else if (scale > 1.2f) RoundVideoSession.ultraWide = false;
+                      session.setZoom(zoomProgress);
+                      return true;
+          ''')
+          sub(V, '        activeOutputResolution = SharedSettings.roundVideoOutputResolution.get();\n',
+              '        RoundVideoSession.ultraWide = false;\n        activeOutputResolution = SharedSettings.roundVideoOutputResolution.get();\n')
+
+          PY
+          python3 ../patch.py
+      - name: Build
+        run: |
+          cd tg
+          set -o pipefail
+          ./gradlew :TMessagesProj_App:assembleAfatDebug --no-daemon --stacktrace 2>&1 | tee ../build.log
+      - name: Show error
+        if: failure()
+        run: |
+          [ -f build.log ] && grep -m 15 -E 'error:|^e: |What went wrong|OutOfMemory|No space' -A2 build.log | head -30 | while IFS= read -r line; do echo "::error::$line"; done || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-60fps
+          path: tg/TMessagesProj_App/build/outputs/apk/afat/debug/*.apk
+          retention-days: 3
